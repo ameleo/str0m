@@ -59,6 +59,7 @@ pub struct Bwe {
     bwe: SendSideBandwidthEstimator,
     desired_bitrate: Bitrate,
     minimum_bitrate: Bitrate,
+    min_estimate: Bitrate,
     smoother: EstimateSmoother,
 }
 
@@ -69,6 +70,7 @@ impl Bwe {
             bwe: send_side_bwe,
             desired_bitrate: Bitrate::ZERO,
             minimum_bitrate: Bitrate::ZERO,
+            min_estimate: Bitrate::ZERO,
             smoother: EstimateSmoother::new(),
         }
     }
@@ -91,6 +93,7 @@ impl Bwe {
 
     pub fn reset(&mut self, init_bitrate: Bitrate) {
         self.bwe.reset(init_bitrate);
+        self.bwe.set_min_estimate(self.min_estimate);
     }
 
     pub fn update<'t>(
@@ -132,6 +135,11 @@ impl Bwe {
     pub fn minimum_bitrate(&self) -> Bitrate {
         self.minimum_bitrate
     }
+
+    pub fn set_min_estimate(&mut self, min_estimate: Bitrate) {
+        self.min_estimate = min_estimate;
+        self.bwe.set_min_estimate(min_estimate);
+    }
 }
 
 struct SendSideBandwidthEstimator {
@@ -145,6 +153,8 @@ struct SendSideBandwidthEstimator {
     alr_detector: AlrDetector,
     link_capacity_estimator: LinkCapacityEstimator,
     last_updated_estimate: Option<Bitrate>,
+    /// The lowest estimate reported, whatever the controllers conclude.
+    min_estimate: Bitrate,
 }
 
 impl SendSideBandwidthEstimator {
@@ -168,7 +178,18 @@ impl SendSideBandwidthEstimator {
             alr_detector,
             link_capacity_estimator: LinkCapacityEstimator::new(),
             last_updated_estimate: None,
+            min_estimate: Bitrate::ZERO,
         }
+    }
+
+    /// Set the lowest estimate to report.
+    ///
+    /// Both controllers stop decreasing at this rate, so a later increase starts from it.
+    pub fn set_min_estimate(&mut self, min_estimate: Bitrate) {
+        self.min_estimate = min_estimate;
+        self.delay_controller.set_min_bitrate(min_estimate);
+        self.loss_controller.set_min_bitrate(min_estimate);
+        self.propagate_estimate();
     }
 
     /// Whether the delay-based detector currently signals overuse.
@@ -375,7 +396,7 @@ impl SendSideBandwidthEstimator {
         let loss_result = self.loss_controller.loss_based_result();
 
         // Only apply loss-based limiting when actively in a loss-limiting state
-        match loss_result.state {
+        let estimate = match loss_result.state {
             LossControllerState::DelayBased => {
                 // Loss controller defers to delay-based estimate
                 delay_estimate
@@ -389,7 +410,9 @@ impl SendSideBandwidthEstimator {
                     (None, None) => None,
                 }
             }
-        }
+        };
+
+        estimate.map(|e| e.max(self.min_estimate))
     }
 
     /// Start analyzing a probe cluster.
@@ -498,6 +521,24 @@ impl fmt::Display for BandwidthUsage {
 mod test {
     use super::*;
     use crate::rtp_::TwccPacketId;
+
+    #[test]
+    fn min_estimate_bounds_the_estimate_and_survives_reset() {
+        let mut bwe = Bwe::new(Bitrate::kbps(300));
+        assert_eq!(bwe.last_estimate(), Some(Bitrate::kbps(300)));
+
+        bwe.set_min_estimate(Bitrate::mbps(4));
+        assert_eq!(bwe.last_estimate(), Some(Bitrate::mbps(4)));
+
+        bwe.reset(Bitrate::kbps(500));
+        assert_eq!(bwe.last_estimate(), Some(Bitrate::mbps(4)));
+
+        // Zero restores the estimator's own bounds.
+        bwe.set_min_estimate(Bitrate::ZERO);
+        assert_eq!(bwe.last_estimate(), Some(Bitrate::mbps(4)));
+        bwe.reset(Bitrate::kbps(500));
+        assert_eq!(bwe.last_estimate(), Some(Bitrate::kbps(500)));
+    }
 
     #[test]
     fn alr_probing_waits_for_nonempty_transport_feedback() {

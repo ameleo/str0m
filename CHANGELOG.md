@@ -1,5 +1,7 @@
 # Unreleased
 
+  * Add `Bwe::set_min_estimate`, a floor for the bandwidth estimate that adds no padding
+
 # 0.26.0
 
   * Follow libWebRTC ICE nominations after NAT rebinding #1168

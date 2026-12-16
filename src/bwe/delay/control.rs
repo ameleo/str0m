@@ -15,6 +15,8 @@ const UPDATE_INTERVAL: Duration = Duration::from_millis(25);
 const MAX_TWCC_GAP: Duration = Duration::from_millis(500);
 /// RFC 6298: Exponentially Weighted Moving Average smoothing factor for RTT (alpha = 1/8)
 const RTT_SMOOTHING_FACTOR: f64 = 0.125;
+/// The lowest estimate produced when no higher minimum is configured.
+const DEFAULT_MIN_BITRATE: Bitrate = Bitrate::kbps(40);
 
 /// Delay controller for googcc inspired BWE.
 ///
@@ -44,7 +46,7 @@ impl DelayController {
         Self {
             arrival_group_accumulator: ArrivalGroupAccumulator::default(),
             trendline_estimator: TrendlineEstimator::new(20),
-            rate_control: RateControl::new(initial_bitrate, Bitrate::kbps(40), Bitrate::gbps(10)),
+            rate_control: RateControl::new(initial_bitrate, DEFAULT_MIN_BITRATE, Bitrate::gbps(10)),
             last_estimate: Some(initial_bitrate),
             smoothed_rtt: MovingAverage::new(RTT_SMOOTHING_FACTOR),
             max_rtt_history: VecDeque::default(),
@@ -132,6 +134,15 @@ impl DelayController {
             self.get_smoothed_rtt(),
             now,
         );
+    }
+
+    /// Set the lowest estimate the controller may produce.
+    ///
+    /// The default minimum still applies below it.
+    pub fn set_min_bitrate(&mut self, min_bitrate: Bitrate) {
+        let min_bitrate = min_bitrate.max(DEFAULT_MIN_BITRATE);
+        self.rate_control.set_min_bitrate(min_bitrate);
+        self.last_estimate = self.last_estimate.map(|e| e.max(min_bitrate));
     }
 
     /// Get the latest estimate.
