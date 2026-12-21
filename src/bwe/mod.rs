@@ -57,6 +57,7 @@ pub struct Bwe {
     bwe: SendSideBandwidthEstimator,
     desired_bitrate: Bitrate,
     minimum_bitrate: Bitrate,
+    pacer_min: Option<Bitrate>,
     smoother: EstimateSmoother,
 }
 
@@ -67,6 +68,7 @@ impl Bwe {
             bwe: send_side_bwe,
             desired_bitrate: Bitrate::ZERO,
             minimum_bitrate: Bitrate::ZERO,
+            pacer_min: None,
             smoother: EstimateSmoother::new(),
         }
     }
@@ -133,6 +135,14 @@ impl Bwe {
 
     pub fn minimum_bitrate(&self) -> Bitrate {
         self.minimum_bitrate
+    }
+
+    pub fn set_pacer_min(&mut self, pacer_min: Option<Bitrate>) {
+        self.pacer_min = pacer_min;
+    }
+
+    pub fn pacer_min(&self) -> Option<Bitrate> {
+        self.pacer_min
     }
 }
 

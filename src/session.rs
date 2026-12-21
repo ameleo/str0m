@@ -1461,6 +1461,13 @@ impl Session {
         }
     }
 
+    pub fn set_bwe_pacer_min(&mut self, pacer_min: Option<Bitrate>) {
+        if let Some(bwe) = self.bwe.as_mut() {
+            bwe.set_pacer_min(pacer_min);
+            self.configure_pacer();
+        }
+    }
+
     pub fn reset_bwe(&mut self, init_bitrate: Bitrate) {
         if let Some(bwe) = self.bwe.as_mut() {
             bwe.reset(init_bitrate);
@@ -1497,13 +1504,18 @@ impl Session {
         };
         let is_overuse = bwe.is_overusing();
         let minimum = bwe.minimum_bitrate();
+        let pacer_min = bwe.pacer_min();
 
         let has_active_media = self.has_active_outgoing_media();
 
         // Calculate pacing and padding rates
-        let result =
-            self.pacer_control
-                .calculate(has_active_media, current_estimate, is_overuse, minimum);
+        let result = self.pacer_control.calculate(
+            has_active_media,
+            current_estimate,
+            is_overuse,
+            minimum,
+            pacer_min,
+        );
 
         self.pacer.set_padding_rate(result.padding_rate);
         self.pacer.set_pacing_rate(result.pacing_rate);

@@ -31,6 +31,7 @@ impl PacerControl {
         estimate: Bitrate,
         is_overuse: bool,
         minimum: Bitrate,
+        pacer_min: Option<Bitrate>,
     ) -> PacingResult {
         let padding_rate = if is_overuse {
             // No padding during overuse
@@ -46,8 +47,10 @@ impl PacerControl {
 
         // Set pacing rate to smooth out media transmission (burst avoidance).
         // Must be at least the current BWE estimate * factor, but also high enough
-        // to allow the padding we want to send.
-        let min_pacing_rate = estimate * PACING_FACTOR;
+        // to allow the padding we want to send. The application's pacer minimum lets
+        // media that cannot go lower leave at that rate, rather than queue behind an
+        // estimate under it. Padding stays capped by the estimate above.
+        let min_pacing_rate = (estimate * PACING_FACTOR).max(pacer_min.unwrap_or(Bitrate::ZERO));
         let pacing_rate = min_pacing_rate.max(padding_rate);
 
         PacingResult {
@@ -66,7 +69,7 @@ mod test {
         let c = PacerControl::new();
         let estimate = Bitrate::kbps(1_000);
 
-        let r = c.calculate(true, estimate, false, Bitrate::ZERO);
+        let r = c.calculate(true, estimate, false, Bitrate::ZERO, None);
 
         assert_eq!(r.padding_rate, PADDING_TARGET);
     }
@@ -76,7 +79,7 @@ mod test {
         let c = PacerControl::new();
         let estimate = Bitrate::kbps(1_000);
 
-        let r = c.calculate(false, estimate, false, Bitrate::mbps(2));
+        let r = c.calculate(false, estimate, false, Bitrate::mbps(2), None);
 
         assert_eq!(r.padding_rate, Bitrate::ZERO);
     }
@@ -86,7 +89,7 @@ mod test {
         let c = PacerControl::new();
         let estimate = Bitrate::mbps(40);
 
-        let r = c.calculate(true, estimate, true, Bitrate::mbps(2));
+        let r = c.calculate(true, estimate, true, Bitrate::mbps(2), None);
         assert_eq!(r.padding_rate, Bitrate::ZERO);
     }
 
@@ -96,17 +99,33 @@ mod test {
         let minimum = Bitrate::kbps(800);
         // Both increasing and decreasing estimates must immediately change the cap.
         for (estimate, expected) in [(450, 450), (700, 700), (1000, 800), (300, 300)] {
-            let result = c.calculate(true, Bitrate::kbps(estimate), false, minimum);
+            let result = c.calculate(true, Bitrate::kbps(estimate), false, minimum, None);
             assert_eq!(result.padding_rate, Bitrate::kbps(expected));
             assert_eq!(result.pacing_rate, Bitrate::kbps(estimate) * PACING_FACTOR);
         }
     }
 
     #[test]
+    fn pacer_min_raises_pacing_but_not_padding() {
+        let c = PacerControl::new();
+        let floor = Some(Bitrate::mbps(4));
+        // Under the floor, media is paced at the floor; padding stays capped by the estimate.
+        let r = c.calculate(true, Bitrate::kbps(300), false, Bitrate::mbps(4), floor);
+        assert_eq!(r.pacing_rate, Bitrate::mbps(4));
+        assert_eq!(r.padding_rate, Bitrate::kbps(300));
+        // Over it, the estimate paces as before.
+        let r = c.calculate(true, Bitrate::mbps(10), false, Bitrate::ZERO, floor);
+        assert_eq!(r.pacing_rate, Bitrate::mbps(10) * PACING_FACTOR);
+        // None restores normal pacing.
+        let r = c.calculate(true, Bitrate::kbps(300), false, Bitrate::ZERO, None);
+        assert_eq!(r.pacing_rate, Bitrate::kbps(300) * PACING_FACTOR);
+    }
+
+    #[test]
     fn automatic_padding_is_also_capped_by_estimate() {
         let c = PacerControl::new();
         for estimate in [Bitrate::ZERO, Bitrate::kbps(20)] {
-            let result = c.calculate(true, estimate, false, Bitrate::ZERO);
+            let result = c.calculate(true, estimate, false, Bitrate::ZERO, None);
             assert_eq!(result.padding_rate, estimate);
         }
     }

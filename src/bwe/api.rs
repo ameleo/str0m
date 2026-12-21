@@ -91,6 +91,28 @@ impl<'a> Bwe<'a> {
         m.no_events();
     }
 
+    /// Set the lowest rate at which the pacer sends queued media, or `None` for normal pacing.
+    ///
+    /// The pacer normally sends media at 1.1x the estimate. An application whose encoder cannot
+    /// go below a known bitrate can set it here, so that media it must send anyway leaves at
+    /// that rate instead of queuing in the pacer while the estimate is under it. The pacing
+    /// rate is then `max(estimate * 1.1, minimum)`.
+    ///
+    /// The estimate itself is not bounded: it keeps responding to congestion, and
+    /// [`Event::EgressBitrateEstimate`][crate::Event::EgressBitrateEstimate] still reports it,
+    /// so that the application can decide to drop frames, switch layers or suspend video.
+    /// No padding is added: padding stays capped by the estimate.
+    ///
+    /// This only has an effect when BWE is enabled via
+    /// [`RtcConfig::enable_bwe`][crate::RtcConfig::enable_bwe]. The minimum is retained across
+    /// [`reset`][Self::reset].
+    pub fn set_pacer_min(&mut self, minimum: Option<Bitrate>) {
+        let mut m = self.0.mutate();
+        m.session.set_bwe_pacer_min(minimum);
+        // Like set_bitrate: only the pacer's rates change, no event is queued.
+        m.no_events();
+    }
+
     /// Reset the BWE with a new init_bitrate
     ///
     /// This discards the current estimator state and starts estimation again
